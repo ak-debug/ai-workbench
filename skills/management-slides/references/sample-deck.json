@@ -1,0 +1,107 @@
+{
+  "title": "Make network change checks repeatable",
+  "footer": "Fictional sample",
+  "slides": [
+    {
+      "section": "01 / WHY CHANGE",
+      "title": "Every team rebuilds the same change checks",
+      "subtitle": "The checks are similar, but each team writes, runs and stores them its own way.",
+      "layout": "before-after",
+      "before": {
+        "label": "TODAY", "actors": ["Branch team", "Data centre team"], "node_label": "Own checklist",
+        "caption": "Results depend on who ran the change and what they remembered to look at."
+      },
+      "after": {
+        "label": "PROPOSED", "actors": ["Branch team", "Data centre team"], "node_label": "Shared check library",
+        "caption": "Every change runs the same checks and leaves the same kind of record."
+      },
+      "takeaway": "Agree the checks once, then reuse them on every change.",
+      "source": "Fictional example. Proposed design, not a deployed system.",
+      "notes": "Fictional sample content written for this skill. No real organization, network or measured result is described."
+    },
+    {
+      "section": "02 / HOW IT WORKS",
+      "title": "One run turns a change into evidence",
+      "subtitle": "The engineer still makes the change. The library records what happened around it.",
+      "layout": "flow",
+      "nodes": [
+        {"label": "Capture", "lines": ["Record routes, neighbours and interface state before the change.", "**Owner:** change engineer", "**Leaves:** a dated snapshot of the network"]},
+        {"label": "Change", "lines": ["Apply the approved steps, with the rollback ready.", "**Owner:** change engineer", "**Leaves:** the steps that were actually run"], "dark": true},
+        {"label": "Compare", "lines": ["Capture again and list every difference, expected or not.", "**Owner:** reviewer", "**Leaves:** a decision to accept or roll back"]}
+      ],
+      "takeaway": "A reviewer sees the differences, not a folder of raw output.",
+      "source": "Fictional example. Illustrative process.",
+      "notes": "Fictional sample content. The arrows show the order of work, not network traffic."
+    },
+    {
+      "section": "03 / WHO USES IT",
+      "title": "Three teams can share one check library",
+      "subtitle": "Each team keeps its own schedule and brings its own expected values.",
+      "layout": "hub",
+      "agents": [
+        {"label": "Branch team", "sub": "site upgrades"},
+        {"label": "Data centre team", "sub": "fabric changes"},
+        {"label": "Security team", "sub": "policy updates"}
+      ],
+      "hub": {"label": "Shared check library", "lines": ["Common checks for routing, interfaces and policy.", "Expected values stay outside the code.", "Each check has a named owner."]},
+      "result": {"label": "One change record", "lines": ["What was checked", "What changed", "Who accepted it"]},
+      "takeaway": "Shared checks, separate schedules, one format for the record.",
+      "source": "Fictional example. Proposed responsibilities.",
+      "notes": "Fictional sample content. The diagram shows responsibilities, not a network topology."
+    },
+    {
+      "section": "04 / HOW IT FITS",
+      "title": "The library works with the tools teams already have",
+      "subtitle": "Teams can run the whole path, or hand the snapshot to an existing tool.",
+      "layout": "system",
+      "container": {"label": "One change run"},
+      "columns": [
+        {"nodes": [{"label": "Inventory", "sub": "devices"}, {"label": "Change plan", "sub": "approved steps"}, {"label": "Expected", "sub": "agreed values"}]},
+        {"nodes": [{"label": "Runner", "sub": "starts each stage in order"}], "tall": true},
+        {"nodes": [{"label": "Snapshot", "sub": "one agreed file", "role": "handoff"}]},
+        {"nodes": [{"label": "Change", "sub": "by the engineer"}]},
+        {"nodes": [{"label": "Compare", "sub": "before and after"}]},
+        {"nodes": [{"label": "Record", "sub": "ready to review", "role": "handoff"}]}
+      ],
+      "alternate": {
+        "label": "Optional: existing tools", "from": [2, 0], "to": [5, 0],
+        "nodes": [{"label": "Team script", "sub": "reads the file"}, {"label": "Team report", "sub": "same format"}]
+      },
+      "legend": [{"role": "step", "text": "Main path"}, {"role": "optional", "text": "Optional path"}],
+      "takeaway": "One agreed snapshot file lets teams keep the tools they have.",
+      "source": "Fictional example. Proposed design, not a deployed system.",
+      "notes": "Fictional sample content. Dashed items are optional and are not existing integrations."
+    },
+    {
+      "section": "05 / WHAT TO CHECK FIRST",
+      "title": "Start with checks that can stop a bad change",
+      "subtitle": "Each check needs a clear result that tells the engineer to stop.",
+      "layout": "table",
+      "header": ["Check", "What it compares", "Stop the change when"],
+      "widths": [2.6, 5, 5],
+      "rows": [
+        ["Neighbours", "Routing neighbours before and after", "An expected neighbour is missing"],
+        ["Routes", "Route count and agreed key prefixes", "A key prefix is missing"],
+        ["Interfaces", "State and error counters", "A working link is down or errors rise"]
+      ],
+      "takeaway": "A check that can never fail is not worth running.",
+      "source": "Fictional example. Illustrative checks.",
+      "notes": "Fictional sample content. Agree real checks and limits with the team that owns the network."
+    },
+    {
+      "section": "06 / NEXT STEP",
+      "title": "Prove it on two routine changes before scaling",
+      "subtitle": "Each step ends with a decision, so the pilot can stop early.",
+      "layout": "roadmap",
+      "steps": [
+        {"label": "Agree", "lines": ["Pick three checks and an owner for each.", "**Done when** each owner accepts the expected values."]},
+        {"label": "Pilot", "lines": ["Run them on two routine changes.", "**Done when** each change has a full record."]},
+        {"label": "Review", "lines": ["Look at missed faults and false alarms.", "**Done when** every miss has a cause."]},
+        {"label": "Decide", "lines": ["Extend, adjust or stop, based on the pilot.", "**Done when** the next owner is named."], "dark": true}
+      ],
+      "takeaway": "Decision needed: name two pilot changes and one owner.",
+      "source": "Fictional example. Proposed plan with no agreed dates.",
+      "notes": "Fictional sample content. No dates, owners or commitments are real."
+    }
+  ]
+}

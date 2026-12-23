@@ -15,9 +15,9 @@ Tools and standalone plugins have their own directories for future additions. Th
 
 ### Management Slides preview
 
-![Four generic slide skeletons: process flow, shared hub, comparison and roadmap](skills/management-slides/assets/style-preview.png)
+![Six rendered slides from a fictional deck: before and after, process flow, shared hub, system diagram, table and roadmap](skills/management-slides/assets/style-preview.png)
 
-This image is newly drawn from generic placeholders. It is a visual reference, not a flattened slide to paste into a presentation. The optional generator creates native editable PowerPoint components.
+These slides are real generator output, built from a [fictional sample deck](skills/management-slides/references/sample-deck.json). In PowerPoint, every box, label and arrow stays editable.
 
 ## Get started
 
@@ -85,9 +85,10 @@ python -m pip install -r skills/management-slides/requirements.txt
 python scripts/validate_repo.py
 python -m unittest discover -s tests -v
 python skills/management-slides/scripts/test_layouts.py
+python skills/management-slides/scripts/test_kit.py
 ```
 
-To regenerate the skeleton PNG, install [preview dependencies](skills/management-slides/requirements-preview.txt) and follow the [skill README](skills/management-slides/README.md). Python packages are not installed automatically when a skill is installed.
+To rebuild the preview image, follow the [skill README](skills/management-slides/README.md). Python packages are not installed automatically when a skill is installed.
 
 ## Safety and limitations
 

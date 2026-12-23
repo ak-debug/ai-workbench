@@ -1,10 +1,11 @@
 """Lint a finished .pptx against the management-slides design rules.
 
-    python lint_deck.py deck.pptx [--max-words 120] [--min-size 12]
+    python lint_deck.py deck.pptx [--max-words 110] [--min-size 12]
 
 Reads the file itself (not the spec that produced it), so it also checks decks built by hand or by another tool.
-Checks, per slide: font family, smallest font, text that would overflow its shape (measured with Arial metrics),
-partially overlapping text shapes, shapes off the canvas, and words on the slide.
+ERROR: wrong font, text below the minimum size, sizes outside the type scale, text that would overflow its shape
+(measured with Arial metrics), shadows, shapes off the canvas.
+WARN: partly overlapping text, large pictures, content that leaves the grid, too many words.
 Exit code 1 if any ERROR is found. WARN items need a look but do not fail.
 A clean lint is not proof the slide looks right: still render and inspect every slide.
 """
@@ -14,12 +15,15 @@ from collections import Counter
 from pathlib import Path
 
 from pptx import Presentation
+from pptx.enum.shapes import MSO_SHAPE_TYPE
+from pptx.oxml.ns import qn
 from pptx.util import Emu
 
 sys.path.insert(0, str(Path(__file__).parent))
 import deck_kit as k  # noqa: E402
 
 FOOTER_NAMES = ('footer', 'source')
+PICTURE_SHARE = .10         # a picture covering more of the slide than this is content, not a logo
 FRAME_NAMES = ('footer', 'source', 'section', 'headline', 'subtitle', 'takeaway')   # not counted as body words
 
 
@@ -49,10 +53,44 @@ def frame_height(frame, width_in):
 
 def walk(shapes, out):
     for shape in shapes:
-        if shape.shape_type == 6:
+        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
             walk(shape.shapes, out)
         else:
             out.append(shape)
+
+
+def has_shadow(shape):
+    """True for an explicit shadow, or one inherited from the theme (python-pptx shapes get that by default)."""
+    if shape._element.find('.//' + qn('a:outerShdw')) is not None:
+        return True
+    properties = shape._element.find(qn('p:spPr'))
+    if properties is not None and properties.find(qn('a:effectLst')) is not None:
+        return False            # an effect list without a shadow overrides the theme
+    effect = shape._element.find(qn('p:style') + '/' + qn('a:effectRef'))
+    return effect is not None and effect.get('idx') != '0'
+
+
+def grid_warnings(slide, number):
+    """Content must start at TOP and end at BOTTOM; a genuinely small block may be centred between them.
+    Only slides built with the kit's frame (they have a 'headline' shape) are checked."""
+    if not any(s.name == 'headline' for s in slide.shapes):
+        return []
+    content = [s for s in slide.shapes if s.name != 'top-accent' and not any(n in s.name for n in FRAME_NAMES)]
+    if not content:
+        return []
+    start = min(Emu(s.top).inches for s in content)
+    end = max(Emu(s.top + s.height).inches for s in content)
+    centred = start > k.TOP and abs((start - k.TOP) - (k.BOTTOM - end)) < .05
+    if centred:
+        return []
+    out = []
+    if abs(start - k.TOP) > .03:
+        out.append(f'slide {number}: content starts at {start:.2f} in, the grid starts at {k.TOP}')
+    if end > k.BOTTOM + .03:
+        out.append(f'slide {number}: content ends at {end:.2f} in, below the grid ({k.BOTTOM})')
+    elif end < k.BOTTOM - .3:
+        out.append(f'slide {number}: content ends at {end:.2f} in, leaving dead space above {k.BOTTOM}')
+    return out
 
 
 def lint(path, max_words, min_size):
@@ -65,12 +103,19 @@ def lint(path, max_words, min_size):
         walk(slide.shapes, flat)
         words = 0
         text_boxes = []
+        off_scale = {}          # size -> first shape using it, so each size is reported once per slide
+        shadows = []
+        warns += grid_warnings(slide, number)
         for shape in flat:
             name = shape.name
             tag = f'slide {number} [{name}]'
             if shape.left < -100 or shape.top < -100 or shape.left + shape.width > sw + 100 \
                     or shape.top + shape.height > sh + 100:
                 errors.append(f'{tag}: off the canvas')
+            if has_shadow(shape):
+                shadows.append(name)
+            if shape.shape_type == MSO_SHAPE_TYPE.PICTURE and shape.width * shape.height > PICTURE_SHARE * sw * sh:
+                warns.append(f'{tag}: large picture; rebuild it from native shapes or disclose that it is not editable')
             frames = []
             if shape.has_text_frame and shape.text_frame.text.strip():
                 frames.append((shape.text_frame, shape.width, shape.height,
@@ -102,11 +147,18 @@ def lint(path, max_words, min_size):
                         sizes[size] += len(run.text.split())
                         if size < min_size and not (is_footer and size >= k.FOOT):
                             errors.append(f'{tag}: {size:g} pt is below the {min_size:g} pt minimum')
+                        elif size not in k.TYPE.values():
+                            off_scale.setdefault(size, tag)
                 inner_w = Emu(w - ml - mr).inches
                 need = frame_height(frame, inner_w) + Emu(mt + mb).inches
                 have = Emu(h).inches
                 if need > have + .03:
                     errors.append(f'{tag}: text needs {need:.2f} in but the shape is {have:.2f} in tall')
+        if shadows:
+            errors.append(f'slide {number}: {len(shadows)} shape(s) with a shadow, first [{shadows[0]}]; '
+                          f'remove it (deck_kit.flatten)')
+        for size, tag in sorted(off_scale.items()):
+            errors.append(f'{tag}: {size:g} pt is not in the type scale')
         # partial overlaps between text shapes (full containment is a card holding a label: fine)
         for i, a in enumerate(text_boxes):
             for b in text_boxes[i + 1:]:

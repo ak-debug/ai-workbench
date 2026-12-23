@@ -1,4 +1,4 @@
-"""Preview generation safety tests; do not need fonts or a presentation renderer."""
+"""Preview generation safety tests; do not need a presentation renderer."""
 import importlib.util
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,14 +17,14 @@ class PreviewTests(unittest.TestCase):
             output = Path(directory) / 'preview.png'
             output.write_bytes(b'original')
             with self.assertRaises(FileExistsError):
-                preview.build(output, 'unused-font.ttf', 'unused-bold.ttf')
+                preview.build(output)
             self.assertEqual(output.read_bytes(), b'original')
 
     def test_non_png_output_is_rejected(self):
         with TemporaryDirectory() as directory:
             output = Path(directory) / 'preview.jpg'
             with self.assertRaises(ValueError):
-                preview.build(output, 'unused-font.ttf', 'unused-bold.ttf')
+                preview.build(output)
             self.assertFalse(output.exists())
 
 

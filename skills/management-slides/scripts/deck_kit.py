@@ -357,13 +357,15 @@ def _site(shape, index):
     return [(x + w // 2, y), (x, y + h // 2), (x + w // 2, y + h), (x + w, y + h // 2)][index]
 
 
-def link(slide, start, end, color=BLUE, dashed=False, head=True, width=2, name='flow-arrow'):
-    """Connector between (shape, site) glue points or (x, y) inch points. Sites: 0 top, 1 left, 2 bottom, 3 right."""
+def link(slide, start, end, color=BLUE, dashed=False, head=True, width=2, name='flow-arrow', straight=False):
+    """Connector between (shape, site) glue points or (x, y) inch points. Sites: 0 top, 1 left, 2 bottom, 3 right.
+    Lines that are not level bend at right angles unless straight=True."""
     points = [_site(*p) if hasattr(p[0], 'left') else (Inches(p[0]), Inches(p[1])) for p in (start, end)]
-    straight = abs(points[0][0] - points[1][0]) < 9000 or abs(points[0][1] - points[1][1]) < 9000
+    straight = straight or abs(points[0][0] - points[1][0]) < 9000 or abs(points[0][1] - points[1][1]) < 9000
     line = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT if straight else MSO_CONNECTOR.ELBOW,
                                       points[0][0], points[0][1], points[1][0], points[1][1])
     line.name = name
+    flatten(line)
     if hasattr(start[0], 'left'):
         line.begin_connect(*start)
     if hasattr(end[0], 'left'):
@@ -415,6 +417,13 @@ def node(slide, x, y, w, h, value, sub='', role='step', name=None, size=DENSE, s
         need += text_height(sub, sub_size, w - .2, 0) + 2 / 72
     _need(shape.name, need, h)
     return shape
+
+
+def number_dot(slide, x, y, n, d=.36, fill=BLUE, name=None):
+    """Numbered circle for roadmap steps. Navy text on cyan, white text on anything else."""
+    dot = rect(slide, x, y, d, d, fill, name or f'number-{n}', True, radius=d / 2)
+    shape_text(dot, str(n), DENSE, NAVY if fill == CYAN else WHITE, True, align=PP_ALIGN.CENTER, pad=(0, 0), space=0)
+    return dot
 
 
 # ------------------------------------------------------------------ native table with measured row heights
