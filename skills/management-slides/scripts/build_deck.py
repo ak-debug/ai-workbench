@@ -1,434 +1,343 @@
-"""Editable executive-slide layouts. Facts and visual validation remain the agent's job."""
+"""Build an editable executive deck from a JSON spec. Every layout is drawn with deck_kit.
+
+    python build_deck.py --spec ../references/example-deck.json --output deck.pptx
+
+deck_kit supplies the type scale, the grid and the fit check, so this file only decides what goes where.
+Facts and visual review remain the agent's job: lint and render the result.
+"""
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from pptx import Presentation
-from pptx.dml.color import RGBColor
-from pptx.enum.dml import MSO_LINE
-from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
-from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
-from pptx.oxml.xmlchemy import OxmlElement
-from pptx.util import Inches, Pt
+from pptx.enum.text import MSO_ANCHOR
+from pptx.util import Inches
 
-NAVY, BLUE, CYAN = '07182D', '0A60FF', '02C8FF'
-GRAY, LIGHT, WHITE, MUTED = '525E6C', 'F2F5F9', 'FFFFFF', 'A9B6C6'
-WIDTH, HEIGHT = 13.333333, 7.5
+sys.path.insert(0, str(Path(__file__).parent))
+import deck_kit as k  # noqa: E402
+from deck_kit import (BLUE, BODY, BOTTOM, CW, CYAN, DASH, DENSE, EDGE, GRAY, HEAD, L, LABEL, LIGHT, MUTED,  # noqa: E402
+                      NAVY, PILL_GRAY, R, TOP, WHITE)
 
-
-def rectangle(slide, x, y, w, h, fill, rounded=False, name='panel'):
-    kind = MSO_SHAPE.ROUNDED_RECTANGLE if rounded else MSO_SHAPE.RECTANGLE
-    shape = slide.shapes.add_shape(kind, Inches(x), Inches(y), Inches(w), Inches(h))
-    shape.name = name
-    shape.fill.solid()
-    shape.fill.fore_color.rgb = RGBColor.from_string(fill)
-    shape.line.fill.background()
-    if rounded:
-        shape.adjustments[0] = .10
-    return shape
+BAND = BOTTOM - TOP
+TOP_SITE, LEFT, BOTTOM_SITE, RIGHT = 0, 1, 2, 3      # connection points used by k.link
 
 
-def text(slide, x, y, w, h, value, size=18, color=NAVY, bold=False, name='text'):
-    shape = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
-    shape.name = name
-    frame = shape.text_frame
-    frame.clear()
-    frame.word_wrap = True
-    frame.margin_left = frame.margin_right = 0
-    frame.margin_top = frame.margin_bottom = 0
-    lines = value if isinstance(value, list) else str(value).split('\n')
-    for i, line in enumerate(lines):
-        para = frame.paragraphs[0] if i == 0 else frame.add_paragraph()
-        # Font properties must be on the RUN. PowerPoint ignores paragraph-level defaults (a:defRPr), so text
-        # styled only through para.font renders in the theme font and size even though LibreOffice honours it.
-        run = para.add_run()
-        run.text = str(line)
-        run.font.name = 'Arial'
-        run.font.size = Pt(size)
-        run.font.bold = bold
-        run.font.color.rgb = RGBColor.from_string(color)
-        para.space_after = Pt(9)
-    return shape
+def check_count(items, low, high, what):
+    if not low <= len(items) <= high:
+        raise ValueError(f'Use {low}-{high} {what}, not {len(items)}.')
 
 
-def connector(slide, start, end, color=BLUE, directed=True):
-    shape = slide.shapes.add_connector(
-        MSO_CONNECTOR.STRAIGHT, Inches(start[0]), Inches(start[1]),
-        Inches(end[0]), Inches(end[1]),
-    )
-    shape.name = 'editable-flow-connector'
-    shape.line.color.rgb = RGBColor.from_string(color)
-    shape.line.width = Pt(2)
-    if directed:
-        # DrawingML tailEnd is the connector's ending arrow; keep it editable.
-        arrow = OxmlElement('a:tailEnd')
-        arrow.set('type', 'triangle')
-        arrow.set('w', 'sm')
-        arrow.set('len', 'sm')
-        shape.line._get_or_add_ln().append(arrow)
-    return shape
+def group(slide, first_shape, name):
+    """Group every shape added since `first_shape`, so the block moves as one and can be ungrouped."""
+    slide.shapes.add_group_shape(list(slide.shapes)[first_shape:]).name = name
 
 
-def card(slide, x, y, w, h, data, size=18):
-    dark = bool(data.get('dark'))
-    parts = [
-        rectangle(slide, x, y, w, h, NAVY if dark else LIGHT, True, 'card-background'),
-        rectangle(slide, x, y, w, .055, CYAN if dark else BLUE, name='card-accent'),
-        text(slide, x+.24, y+.25, w-.48, .7, data['label'],
-             19, CYAN if dark else BLUE, True, 'card-heading'),
-        text(slide, x+.24, y+1.02, w-.48, h-1.16, data.get('lines', []),
-             size, WHITE if dark else GRAY, name='card-body'),
-    ]
-    group = slide.shapes.add_group_shape(parts)
-    group.name = f"card-{data['label']}"
-    return group
+# ------------------------------------------------------------------ cards, flow, hub, before-after, roadmap, table
+def text_size(cards, widths, height):
+    """One body size for a whole row: 18 pt when every card fits at that size, else 16 pt."""
+    fits = all(k.card_height(c['label'], c.get('lines', []), w, HEAD) <= height for c, w in zip(cards, widths))
+    return HEAD if fits else BODY
+
+
+def row_height(cards, widths, available=BAND):
+    """Fill the band, unless the text is so short that the cards would be mostly empty."""
+    need = max(k.card_height(c['label'], c.get('lines', []), w, HEAD) for c, w in zip(cards, widths))
+    return available if need > available * .65 else max(need + .3, 2.0)
+
+
+def draw_card(slide, x, y, w, h, data, size):
+    return k.card(slide, x, y, w, h, data['label'], data.get('lines', []), data.get('dark'), size=size)
+
+
+def card_row(slide, cards, gap):
+    columns = k.row_x(len(cards), gap)
+    widths = [w for _, w in columns]
+    h = row_height(cards, widths)
+    size = text_size(cards, widths, h)
+    return [draw_card(slide, x, k.center_y(h), w, h, c, size) for (x, w), c in zip(columns, cards)]
+
+
+def cards_layout(slide, spec):
+    check_count(spec['cards'], 2, 3, 'cards')
+    card_row(slide, spec['cards'], k.GUT)
+
+
+def flow_layout(slide, spec):
+    check_count(spec['nodes'], 2, 4, 'flow nodes')
+    shapes = card_row(slide, spec['nodes'], .45)
+    for a, b in zip(shapes, shapes[1:]):
+        k.link(slide, (a, RIGHT), (b, LEFT))
 
 
 def graph_motif(slide, x, y):
-    pts = [(x, y), (x+.42, y-.24), (x+.50, y+.30), (x-.25, y+.43)]
-    for point in pts[1:]:
-        connector(slide, pts[0], point, CYAN, False)
-    for i, point in enumerate(pts):
+    """Small dot-and-line graph, used to suggest shared knowledge inside a hub card."""
+    first = len(slide.shapes)
+    points = [(x, y), (x + .42, y - .24), (x + .50, y + .30), (x - .25, y + .33)]
+    for point in points[1:]:
+        k.link(slide, points[0], point, CYAN, head=False, name='graph-line', straight=True)
+    for i, (px, py) in enumerate(points):
         r = .12 if i == 0 else .07
-        node = slide.shapes.add_shape(MSO_SHAPE.OVAL, Inches(point[0]-r),
-                                      Inches(point[1]-r), Inches(2*r), Inches(2*r))
-        node.name = 'editable-graph-node'
-        node.fill.solid()
-        node.fill.fore_color.rgb = RGBColor.from_string(CYAN if i == 0 else BLUE)
-        node.line.fill.background()
-
-
-def base(prs, spec, number, footer):
-    slide = prs.slides.add_slide(prs.slide_layouts[6])
-    slide.background.fill.solid()
-    slide.background.fill.fore_color.rgb = RGBColor.from_string(WHITE)
-    rectangle(slide, .5, .4, .65, .065, BLUE, name='top-accent')
-    text(slide, .5, .66, 12.3, .3, spec.get('section', ''), 12, BLUE, True, 'section')
-    text(slide, .5, 1.1, 12.3, .83, spec['title'], 30, NAVY, True, 'headline')
-    text(slide, .5, 1.98, 12.3, .44, spec.get('subtitle', ''), 17, GRAY, name='subtitle')
-    rectangle(slide, .5, 6.2, 12.33, .6, NAVY, True, 'takeaway-strip')
-    rectangle(slide, .5, 6.31, .045, .36, CYAN, name='takeaway-accent')
-    text(slide, .76, 6.35, 11.8, .37, spec['takeaway'], 18, WHITE, True, 'takeaway')
-    text(slide, .5, 7.05, 10.2, .22, spec.get('source', ''), 10, GRAY, name='source')
-    text(slide, 10.83, 7.05, 2.0, .22, f'{number:02d} · {footer}', 10, GRAY, name='footer')
-    slide.notes_slide.notes_text_frame.text = spec.get('notes', '')
-    return slide
-
-
-def row_layout(slide, nodes, flow=False):
-    if not 2 <= len(nodes) <= (4 if flow else 3):
-        raise ValueError('Use 2–4 flow nodes or 2–3 cards.')
-    gap = .45 if flow else .25
-    w = (12.33-gap*(len(nodes)-1))/len(nodes)
-    h = 3.10
-    for i, node in enumerate(nodes):
-        x = .5+i*(w+gap)
-        card(slide, x, 2.78, w, h, node, 16 if len(nodes) == 4 else 17)
-        if flow and i < len(nodes)-1:
-            connector(slide, (x+w+.035, 4.08), (x+w+gap-.035, 4.08))
+        k.rect(slide, px - r, py - r, 2 * r, 2 * r, CYAN if i == 0 else BLUE, 'graph-node', True, radius=r)
+    group(slide, first, 'graph-motif')
 
 
 def hub_layout(slide, spec):
-    agents = spec['agents']
-    if not 2 <= len(agents) <= 3:
-        raise ValueError('A management hub supports 2–3 agent cards.')
-    center_y = 4.17
+    agents, hub, result = spec['agents'], dict(spec['hub'], dark=True), spec['result']
+    check_count(agents, 2, 3, 'hub inputs')
+    (ax, aw), (hx, hw), (rx, rw) = k.row_x(3, .6, weights=[3.1, 4.2, 3.6])
+    h = BAND if spec.get('graph_motif') else row_height([hub, result], [hw, rw])
+    y, size = k.center_y(h), text_size([hub, result], [hw, rw], h)
+    if spec.get('graph_motif'):
+        if k.card_height(hub['label'], hub.get('lines', []), hw, size) + .9 > h:
+            raise ValueError('The hub card has no room for the graph motif: cut words or drop it.')
+    hub_shape = draw_card(slide, hx, y, hw, h, hub, size)
+    if spec.get('graph_motif'):
+        graph_motif(slide, hx + hw - .8, y + h - .55)
+    result_shape = draw_card(slide, rx, y, rw, h, result, size)
+    k.link(slide, (hub_shape, RIGHT), (result_shape, LEFT))
+    gap = .2
+    agent_h = (h - gap * (len(agents) - 1)) / len(agents)
     for i, agent in enumerate(agents):
-        y = 2.95+i*.88
-        parts = [rectangle(slide, .5, y, 3.10, .65, LIGHT, True, 'role-background'),
-                 text(slide, .72, y+.16, 2.66, .35, agent, 18, NAVY, True)]
-        slide.shapes.add_group_shape(parts).name = f'role-{agent}'
-        connector(slide, (3.63, y+.325), (4.58, center_y))
-    hub = dict(spec['hub'], dark=True)
-    card(slide, 4.65, 2.78, 3.85, 3.1, hub, 17)
-    if spec.get('graph_motif', False):
-        graph_motif(slide, 7.61, 5.32)
-    connector(slide, (8.54, center_y), (9.10, center_y), CYAN)
-    card(slide, 9.18, 2.78, 3.65, 3.1, spec['result'], 17)
+        agent = agent if isinstance(agent, dict) else {'label': agent}
+        shape = k.node(slide, ax, y + i * (agent_h + gap), aw, agent_h, agent['label'], agent.get('sub', ''), 'input',
+                       f"role-{agent['label']}", HEAD, DENSE)
+        k.link(slide, (shape, RIGHT), (hub_shape, LEFT))
 
 
-def before_after(slide, spec):
-    # Roles inside the two panels can vary; this depicts repeated vs shared routes.
-    for x, data, shared in [(.5, spec['before'], False), (6.79, spec['after'], True)]:
-        first_shape = len(slide.shapes)
-        w = 6.04
-        rectangle(slide, x, 2.78, w, 3.1, NAVY if shared else LIGHT, True)
-        rectangle(slide, x, 2.78, w, .055, CYAN if shared else BLUE)
-        text(slide, x+.24, 3.03, w-.48, .45, data['label'], 19,
-             CYAN if shared else BLUE, True)
-        text(slide, x+.24, 5.42, w-.48, .32, data['caption'], 17,
-             WHITE if shared else GRAY)
-        for i in range(2):
-            ax = x+.40+i*2.87
-            role = data.get('actors', ['Role A', 'Role B'])[i]
-            parts = [rectangle(slide, ax, 3.70, 2.40, .55, WHITE, True, 'role-background'),
-                     text(slide, ax+.12, 3.84, 2.16, .30, role, 17, NAVY, True)]
-            slide.shapes.add_group_shape(parts).name = f'role-{role}'
-            if shared:
-                connector(slide, (ax+1.2, 4.28), (x+3.02, 4.60), CYAN)
-            else:
-                connector(slide, (ax+1.2, 4.28), (ax+1.2, 4.60), BLUE)
-                parts = [rectangle(slide, ax, 4.65, 2.40, .53, NAVY, True, 'source-background'),
-                         text(slide, ax+.12, 4.78, 2.16, .3, data.get('node_label', 'Input'), 17, WHITE)]
-                slide.shapes.add_group_shape(parts).name = 'separate-source'
-        if shared:
-            parts = [rectangle(slide, x+1.03, 4.65, 3.98, .53, BLUE, True, 'source-background'),
-                     text(slide, x+1.20, 4.78, 3.64, .3, data.get('node_label', 'Shared capability'), 17, WHITE, True)]
-            slide.shapes.add_group_shape(parts).name = 'shared-source'
-        slide.shapes.add_group_shape(list(slide.shapes)[first_shape:]).name = f"comparison-{data['label']}"
+def comparison_panel(slide, x, w, data, shared, dark):
+    """One side of before-after. Separate sources sit under each role; a shared one sits under all of them."""
+    first, pad = len(slide.shapes), .3
+    accent, inner = CYAN if dark else BLUE, w - .6
+    k.rect(slide, x, TOP, w, BAND, NAVY if dark else LIGHT, 'comparison-panel', True)
+    k.rect(slide, x, TOP, w, .055, accent, 'panel-accent')
+    k.tb(slide, x + pad, TOP + .22, inner, .32, data['label'], HEAD, accent, True, 'panel-heading')
+    actors = data.get('actors', ['Role A', 'Role B'])
+    check_count(actors, 2, 3, 'roles in a before-after panel')
+    columns = k.row_x(len(actors), .3, x + pad, inner)
+    role_y, source_y, box_h = TOP + .75, TOP + 2.0, .75
+    roles = [k.node(slide, ax, role_y, aw, box_h, actor, role='input', name=f'role-{actor}', size=BODY)
+             for (ax, aw), actor in zip(columns, actors)]
+    if shared:
+        source = k.node(slide, x + pad, source_y, inner, box_h, data.get('node_label', 'Shared capability'),
+                        role='handoff', name='shared-source', size=BODY)
+        sources = [source] * len(roles)
+    else:
+        sources = [k.node(slide, ax, source_y, aw, box_h, data.get('node_label', 'Input'), role='step',
+                          name='separate-source', size=BODY) for ax, aw in columns]
+    for role, source in zip(roles, sources):
+        if shared:      # straight down onto the wide box; gluing would bend every arrow to its middle
+            cx = (role.left + role.width / 2) / 914400
+            k.link(slide, (role, BOTTOM_SITE), (cx, source_y), accent)
+        else:
+            k.link(slide, (role, BOTTOM_SITE), (source, TOP_SITE), accent)
+    k.tb(slide, x + pad, TOP + 2.98, inner, .56, data['caption'], BODY, WHITE if dark else GRAY, name='panel-caption')
+    group(slide, first, f"comparison-{data['label']}")
 
 
-def roadmap(slide, spec):
+def before_after_layout(slide, spec):
+    """The proposed side is navy by default. Set "dark": false on it when the alternatives are neutral."""
+    (left, w), (right, _) = k.row_x(2)
+    before, after = spec['before'], spec['after']
+    comparison_panel(slide, left, w, before, False, before.get('dark', False))
+    comparison_panel(slide, right, w, after, True, after.get('dark', True))
+
+
+def roadmap_layout(slide, spec):
     steps = spec['steps']
-    if not 3 <= len(steps) <= 4:
-        raise ValueError('Use 3–4 roadmap steps.')
-    gap = .24
-    w = (12.33-gap*(len(steps)-1))/len(steps)
-    centers = [.5+i*(w+gap)+w/2 for i in range(len(steps))]
-    connector(slide, (centers[0], 2.99), (centers[-1], 2.99), MUTED, False)
-    for i, (cx, step) in enumerate(zip(centers, steps)):
-        dot = slide.shapes.add_shape(MSO_SHAPE.OVAL, Inches(cx-.23), Inches(2.76), Inches(.46), Inches(.46))
-        dot.fill.solid()
-        dot.fill.fore_color.rgb = RGBColor.from_string(CYAN if step.get('dark') else BLUE)
-        dot.line.fill.background()
-        number = text(slide, cx-.075, 2.835, .23, .28, str(i+1), 17, WHITE, True)
-        slide.shapes.add_group_shape([dot, number]).name = f'roadmap-number-{i+1}'
-        card(slide, .5+i*(w+gap), 3.5, w, 2.38, step, 16)
+    check_count(steps, 3, 4, 'roadmap steps')
+    dot, below = .46, .7                    # circle size, and distance from the circles' top to the cards
+    columns = k.row_x(len(steps))
+    widths = [w for _, w in columns]
+    h = row_height(steps, widths, BAND - below)
+    size = text_size(steps, widths, h)
+    y = k.center_y(h + below)
+    centers = [x + w / 2 for x, w in columns]
+    k.link(slide, (centers[0], y + dot / 2), (centers[-1], y + dot / 2), MUTED, head=False, name='roadmap-line')
+    for i, ((x, w), cx, step) in enumerate(zip(columns, centers, steps), 1):
+        k.number_dot(slide, cx - dot / 2, y, i, dot, CYAN if step.get('dark') else BLUE, f'roadmap-number-{i}')
+        draw_card(slide, x, y + below, w, h, step, size)
 
 
-DASH, PILL_GRAY, PANEL_EDGE, SOFT_BLUE = '8A96A3', 'D1D5DB', 'DFE6EF', '9CC1FF'
-ROLE_STYLE = {  # fill, outline, dashed, label colour, sub-label colour
-    'input': (WHITE, BLUE, False, NAVY, GRAY),
-    'step': (NAVY, None, False, WHITE, MUTED),
-    'handoff': (BLUE, None, False, WHITE, 'DCE8FF'),
-    'optional': (WHITE, DASH, True, NAVY, GRAY),
-}
+def table_layout(slide, spec):
+    """Native table. `widths` are relative column weights; leave them out for equal columns."""
+    header, rows = spec['header'], spec['rows']
+    if any(len(row) != len(header) for row in rows):
+        raise ValueError('Every table row needs one cell per header column.')
+    widths = [w for _, w in k.row_x(len(header), 0, weights=spec.get('widths'))]
+    if len(widths) != len(header):
+        raise ValueError('`widths` needs one value per header column.')
+    k.table(slide, L, TOP, widths, header, rows, max_row=1.2)
+
+
+# ------------------------------------------------------------------ system diagram
 NODE_GAP, ARROW_GAP, MIN_NODE_H = .10, .27, .52
-SYS_LABEL, SYS_SUB, PILL_PER_CHAR = 14, 12, .105  # same scale as the design guide: nothing below 12 pt
+PILL_H = .33
 
 
-def _estimate_lines(chars, size, width):
-    return max(1, -(-int(chars * size * .55 / 72 * 100) // int(max(width, .1) * 100)))
-
-
-def _check_fit(data, w, h, size, sub_size):
-    """Rough guard only: rendered review is still required."""
-    inner = w - .12
-    need = _estimate_lines(len(data['label']), size, inner) * size * 1.2
-    if data.get('sub'):
-        need += _estimate_lines(len(data['sub']), sub_size, inner) * sub_size * 1.2
-    if need / 72 + .06 > h:
-        raise ValueError(f"System node '{data['label']}' is too long for a {w:.2f}x{h:.2f} in box; shorten it.")
-
-
-def _site(shape, index):
-    x, y, w, h = shape.left, shape.top, shape.width, shape.height
-    return [(x + w // 2, y), (x, y + h // 2), (x + w // 2, y + h), (x + w, y + h // 2)][index]
-
-
-def link(slide, start, end, color=NAVY, dashed=False, head=True, width=1.75, name='flow-connector'):
-    """Connector between (shape, site) glue points or (x, y) inch points.
-    Sites are 0 top, 1 left, 2 bottom, 3 right. Glued ends follow moved nodes."""
-    points = [_site(*p) if hasattr(p[0], 'left') else (Inches(p[0]), Inches(p[1])) for p in (start, end)]
-    straight = abs(points[0][0] - points[1][0]) < 9000 or abs(points[0][1] - points[1][1]) < 9000
-    shape = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT if straight else MSO_CONNECTOR.ELBOW,
-                                       points[0][0], points[0][1], points[1][0], points[1][1])
-    shape.name = name
-    if hasattr(start[0], 'left'):
-        shape.begin_connect(*start)
-    if hasattr(end[0], 'left'):
-        shape.end_connect(*end)
-    shape.line.color.rgb = RGBColor.from_string(color)
-    shape.line.width = Pt(width)
-    if dashed:
-        shape.line.dash_style = MSO_LINE.DASH
-    if head:
-        arrow = OxmlElement('a:tailEnd')
-        arrow.set('type', 'triangle')
-        arrow.set('w', 'med')
-        arrow.set('len', 'med')
-        shape.line._get_or_add_ln().append(arrow)
-    return shape
-
-
-def system_node(slide, x, y, w, h, data, role, name, anchor=MSO_ANCHOR.MIDDLE, size=None):
-    fill, outline, dashed, label_color, sub_color = ROLE_STYLE[role]
-    shape = rectangle(slide, x, y, w, h, fill, True, name)
-    shape.adjustments[0] = min(.12, .10 / max(min(w, h), .1) * .5)
-    if outline:
-        shape.line.color.rgb = RGBColor.from_string(outline)
-        shape.line.width = Pt(1.5)
-        if dashed:
-            shape.line.dash_style = MSO_LINE.DASH
-    size = size or SYS_LABEL
-    sub_size = SYS_SUB
-    if not data.get('steps'):
-        _check_fit(data, w, h, size, sub_size)
-    frame = shape.text_frame
-    frame.word_wrap = True
-    frame.vertical_anchor = anchor
-    frame.margin_left = frame.margin_right = Inches(.06)
-    frame.margin_top = frame.margin_bottom = Inches(.04 if anchor == MSO_ANCHOR.MIDDLE else .10)
-    for i, (value, bold, color, pt) in enumerate([(data['label'], True, label_color, size),
-                                                  (data.get('sub', ''), False, sub_color, sub_size)]):
-        if i and not value:
-            break
-        para = frame.paragraphs[0] if i == 0 else frame.add_paragraph()
-        para.alignment = PP_ALIGN.CENTER
-        run = para.add_run()
-        run.text = value
-        run.font.name, run.font.size, run.font.bold = 'Arial', Pt(pt), bold
-        run.font.color.rgb = RGBColor.from_string(color)
-    return shape
+def system_node(slide, x, y, w, h, data, role, name):
+    return k.node(slide, x, y, w, h, data['label'], data.get('sub', ''), role, name)
 
 
 def engine_node(slide, x, y, w, h, data, name):
     """Navy card with a header and stacked blue sub-steps; grouped so it moves as one."""
-    shape = system_node(slide, x, y, w, h, data, 'step', name, MSO_ANCHOR.TOP)
-    shape.adjustments[0] = .05
-    steps = data['steps']
-    top, gap = y + .60, .12
-    step_h = (y + h - .12 - top - gap * (len(steps) - 1)) / len(steps)
+    first = len(slide.shapes)
+    shape = system_node(slide, x, y, w, h, data, 'step', name)
+    shape.text_frame.vertical_anchor = MSO_ANCHOR.TOP
+    shape.text_frame.margin_top = Inches(.08)
+    head = k.text_height(data['label'], DENSE, w - .2, 0, True) + .16
+    if data.get('sub'):
+        head += k.text_height(data['sub'], LABEL, w - .2, 0)
+    steps, gap = data['steps'], .12
+    step_h = (h - head - .12 - gap * (len(steps) - 1)) / len(steps)
     if step_h < MIN_NODE_H:
         raise ValueError(f"'{data['label']}' has too many sub-steps for the available height.")
-    parts, previous = [shape], None
+    previous = None
     for i, step in enumerate(steps):
-        current = system_node(slide, x + .22, top + i * (step_h + gap), w - .44, step_h, step,
-                              'handoff', f'{name}-step-{i + 1}')
-        parts.append(current)
+        current = system_node(slide, x + .22, y + head + i * (step_h + gap), w - .44, step_h, step, 'handoff',
+                              f'{name}-step-{i + 1}')
         if previous is not None:
-            parts.append(link(slide, (previous, 2), (current, 0), SOFT_BLUE, width=1.5, name=f'{name}-step-arrow'))
+            k.link(slide, (previous, BOTTOM_SITE), (current, TOP_SITE), '9CC1FF', width=1.5, name=f'{name}-step-arrow')
         previous = current
-    slide.shapes.add_group_shape(parts).name = name
+    group(slide, first, name)
     return shape
 
 
-def system_layout(slide, spec):
-    columns = spec['columns']
-    if not 2 <= len(columns) <= 7:
-        raise ValueError('A system diagram supports 2-7 columns.')
-    alternate, legend = spec.get('alternate'), spec.get('legend')
-    left, right, top = .5, 12.83, 2.62
-    headers = any(c.get('header') for c in columns)
-    height = 2.35 if alternate else (2.9 if legend else 3.35)
-    rectangle(slide, left, top, right - left, height, LIGHT, True, 'system-container')
-    container = slide.shapes[-1]
-    container.adjustments[0] = .06
-    container.line.color.rgb = RGBColor.from_string(BLUE)
-    container.line.width = Pt(1.75)
-    label = spec.get('container', {}).get('label', '').upper()
-    if label:
-        pill = system_node(slide, left + .27, top - .17, len(label) * PILL_PER_CHAR + .45, .33,
-                           {'label': label}, 'handoff', 'system-label', size=12)
-        pill.adjustments[0] = .5
-    inner_top = top + .32 + (.34 if headers else 0)
-    inner_h = height - (inner_top - top) - .12
-    inner_x, inner_w = left + .15, right - left - .3
-    unit = (inner_w - ARROW_GAP * (len(columns) - 1)) / sum(c.get('weight', 1) for c in columns)
-    placed, x = [], inner_x
-    for ci, column in enumerate(columns):
-        w, nodes = unit * column.get('weight', 1), column['nodes']
-        k = len(nodes)
-        tall = bool(column.get('tall')) or any(n.get('steps') for n in nodes)
-        gap = NODE_GAP if k > 1 else 0
-        node_h = (inner_h - gap * (k - 1)) / k
-        if not tall:
-            node_h = min(node_h, 1.1 if k == 1 else .9)
+def node_role(node, column):
+    role = node.get('role', 'input' if column == 0 else 'step')
+    if role not in k.ROLE_STYLE:
+        raise ValueError(f'Unknown node role: {role}')
+    return role
+
+
+def system_columns(slide, columns, top, height):
+    """Draw every column of nodes inside the container. Returns the shapes, one list per column."""
+    has_headers = any(c.get('header') for c in columns)
+    inner_top = top + .32 + (.34 if has_headers else 0)
+    inner_h = top + height - .12 - inner_top
+    placed = []
+    grid = k.row_x(len(columns), ARROW_GAP, L + .15, CW - .3, [c.get('weight', 1) for c in columns])
+    for ci, ((x, w), column) in enumerate(zip(grid, columns)):
+        nodes = column['nodes']
+        gaps = NODE_GAP * (len(nodes) - 1)
+        node_h = (inner_h - gaps) / len(nodes)
+        if not column.get('tall') and not any(n.get('steps') for n in nodes):
+            node_h = min(node_h, 1.1 if len(nodes) == 1 else .9)
         if node_h < MIN_NODE_H:
             raise ValueError(f'Column {ci + 1} has too many nodes for the available height.')
-        y = inner_top + (inner_h - (node_h * k + gap * (k - 1))) / 2
         if column.get('header'):
-            text(slide, x, top + .36, w, .24, column['header'].upper(), 12, GRAY, True, 'column-header')
+            k.tb(slide, x, top + .32, w, .24, column['header'].upper(), LABEL, GRAY, True, 'column-header')
+        y = inner_top + (inner_h - node_h * len(nodes) - gaps) / 2
         shapes = []
-        for ni, data in enumerate(nodes):
-            role = data.get('role', 'input' if ci == 0 else 'step')
-            if role not in ROLE_STYLE:
-                raise ValueError(f'Unknown node role: {role}')
+        for data in nodes:
+            role = node_role(data, ci)
             name = f"{role}-{data['label']}"
-            nx, ny = x, y + ni * (node_h + gap)
-            shapes.append(engine_node(slide, nx, ny, w, node_h, data, name) if data.get('steps')
-                          else system_node(slide, nx, ny, w, node_h, data, role, name))
-        placed.append((shapes, [n.get('role', 'input' if ci == 0 else 'step') for n in nodes]))
-        x += w + ARROW_GAP
+            if data.get('steps'):
+                shapes.append(engine_node(slide, x, y, w, node_h, data, name))
+            else:
+                shapes.append(system_node(slide, x, y, w, node_h, data, role, name))
+            y += node_h + NODE_GAP
+        placed.append(shapes)
+    return placed
+
+
+def system_links(slide, columns, placed):
+    """Arrows between neighbouring columns: one to one, one to many or many to one."""
     for ci in range(len(columns) - 1):
-        (a, a_roles), (b, b_roles) = placed[ci], placed[ci + 1]
-        a_ids = [i for i, n in enumerate(columns[ci]['nodes']) if not n.get('no_out')]
-        b_ids = [i for i, n in enumerate(columns[ci + 1]['nodes']) if not n.get('no_in')]
-        if len(a_ids) == len(b_ids):
-            pairs = list(zip(a_ids, b_ids))
-        elif len(a_ids) == 1:
-            pairs = [(a_ids[0], j) for j in b_ids]
-        elif len(b_ids) == 1:
-            pairs = [(i, b_ids[0]) for i in a_ids]
+        left, right = columns[ci]['nodes'], columns[ci + 1]['nodes']
+        starts = [i for i, n in enumerate(left) if not n.get('no_out')]
+        ends = [i for i, n in enumerate(right) if not n.get('no_in')]
+        if len(starts) == len(ends):
+            pairs = list(zip(starts, ends))
+        elif len(starts) == 1 or len(ends) == 1:
+            pairs = [(i, j) for i in starts for j in ends]
         else:
             raise ValueError(f'Columns {ci + 1} and {ci + 2} cannot be linked: use equal counts or a single node.')
         for i, j in pairs:
-            dashed = 'optional' in (a_roles[i], b_roles[j])
-            link(slide, (a[i], 3), (b[j], 1), DASH if dashed else NAVY, dashed)
-    lane_top = top + height + .15
+            dashed = 'optional' in (node_role(left[i], ci), node_role(right[j], ci + 1))
+            k.link(slide, (placed[ci][i], RIGHT), (placed[ci + 1][j], LEFT), DASH if dashed else NAVY, dashed, width=1.75)
+
+
+def alternate_lane(slide, alternate, placed, top, has_legend):
+    """Dashed optional path below the container: leaves one node and rejoins at another."""
+    from_col, from_row = alternate.get('from', [2, 0])
+    to_col, to_row = alternate.get('to', [len(placed) - 1, 0])
+    start, end = placed[from_col][from_row], placed[to_col][to_row]
+    start_x, end_x = [(n.left + n.width / 2) / 914400 for n in (start, end)]
+    if has_legend and start_x - L < 3.9:
+        raise ValueError('The legend overlaps the alternate path: move the source column right or drop the legend.')
+    first_x, width, nodes = start_x + .55, end_x - start_x - 1.1, alternate['nodes']
+    if width < len(nodes) * 1.1:
+        raise ValueError('Alternate lane has too little horizontal room for its nodes.')
+    y = top
+    if alternate.get('label'):
+        k.pill(slide, first_x, y, alternate['label'].upper(), PILL_GRAY, NAVY, name='alternate-label')
+        y += .36
+    if alternate.get('caption'):
+        k.tb(slide, first_x, y - .02, width, .24, alternate['caption'], LABEL, GRAY, name='alternate-caption')
+        y += .26
+    h, gap = BOTTOM - y, .22
+    w = min(2.3, (width - gap * (len(nodes) - 1)) / len(nodes))
+    row = [system_node(slide, first_x + i * (w + gap), y, w, h, data, 'optional', f"optional-{data['label']}")
+           for i, data in enumerate(nodes)]
+    mid = y + h / 2
+
+    def dashed(a, b, name, head=True):
+        k.link(slide, a, b, DASH, True, head, 1.5, name)
+
+    dashed((start, BOTTOM_SITE), (start_x, mid), 'alternate-drop', False)
+    dashed((start_x, mid), (row[0], LEFT), 'alternate-entry')
+    for a, b in zip(row, row[1:]):
+        dashed((a, RIGHT), (b, LEFT), 'alternate-step-arrow')
+    dashed((row[-1], RIGHT), (end_x, mid), 'alternate-exit', False)
+    dashed((end_x, mid), (end, BOTTOM_SITE), 'alternate-return')
+
+
+def draw_legend(slide, entries, y, stacked):
+    """Swatch plus one line each: stacked on the left beside an alternate lane, otherwise one full-width row."""
+    first = len(slide.shapes)
+    box_w = 3.5 if stacked else CW
+    row_h = min(.32, (BOTTOM - y - .24) / len(entries))
+    box_h = .24 + row_h * len(entries) if stacked else .42
+    k.rect(slide, L, y, box_w, box_h, WHITE, 'legend-background', True, outline=EDGE, width=1)
+    step_x = (box_w - .3) / len(entries)
+    for i, entry in enumerate(entries):
+        if entry['role'] not in k.ROLE_STYLE:
+            raise ValueError(f"Unknown legend role: {entry['role']}")
+        x = L + .24 + (0 if stacked else i * step_x)
+        ey = y + (.12 + i * row_h if stacked else .1)
+        fill, outline, dashed = k.ROLE_STYLE[entry['role']][:3]
+        k.rect(slide, x, ey + .03, .46, .17, fill, 'legend-swatch', True, radius=.05, outline=outline, dashed=dashed)
+        k.tb(slide, x + .59, ey, (box_w if stacked else step_x) - .9, .24, entry['text'], LABEL, GRAY,
+             name='legend-label')
+    group(slide, first, 'legend')
+
+
+def system_layout(slide, spec):
+    columns, alternate, legend = spec['columns'], spec.get('alternate'), spec.get('legend')
+    check_count(columns, 2, 7, 'system columns')
+    label = spec.get('container', {}).get('label', '')
+    top = TOP + (PILL_H / 2 if label else 0)         # the label pill straddles the border and starts on the grid
+    bottom = BOTTOM
     if alternate:
-        start_node, end_node = (placed[i][0][j] for i, j in
-                                (alternate.get('from', [2, 0]), alternate.get('to', [len(columns) - 1, 0])))
-        start_x, end_x = [(n.left + n.width / 2) / 914400 for n in (start_node, end_node)]
-        alt_nodes = alternate['nodes']
-        first_x, last_x = start_x + .55, end_x - .55
-        if last_x - first_x < len(alt_nodes) * 1.1:
-            raise ValueError('Alternate lane has too little horizontal room for its nodes.')
-        caption = alternate.get('caption')
-        pill_label = alternate.get('label', '').upper()
-        pill = system_node(slide, first_x, lane_top, len(pill_label) * PILL_PER_CHAR + .45, .30,
-                           {'label': pill_label}, 'optional', 'alternate-label', size=12)
-        pill.adjustments[0] = .5
-        pill.fill.fore_color.rgb = RGBColor.from_string(PILL_GRAY)
-        pill.line.fill.background()
-        node_y = lane_top + .36
-        if caption:
-            text(slide, first_x, node_y - .02, last_x - first_x, .24, caption, 12, GRAY, name='alternate-caption')
-            node_y += .26
-        alt_h = 6.08 - node_y
-        if alt_h < MIN_NODE_H:
-            raise ValueError('Alternate lane has no room for a caption: drop the caption or the legend.')
-        gap = .22
-        alt_w = min(2.3, (last_x - first_x - gap * (len(alt_nodes) - 1)) / len(alt_nodes))
-        row = [system_node(slide, first_x + i * (alt_w + gap), node_y, alt_w, alt_h, data, 'optional',
-                           f"optional-{data['label']}") for i, data in enumerate(alt_nodes)]
-        mid_y = node_y + alt_h / 2
-        link(slide, (start_node, 2), (start_x, mid_y), DASH, True, False, 1.5, 'alternate-drop')
-        link(slide, (start_x, mid_y), (row[0], 1), DASH, True, True, 1.5, 'alternate-entry')
-        for a, b in zip(row, row[1:]):
-            link(slide, (a, 3), (b, 1), DASH, True, True, 1.5, 'alternate-step-arrow')
-        link(slide, (row[-1], 3), (end_x, mid_y), DASH, True, False, 1.5, 'alternate-exit')
-        link(slide, (end_x, mid_y), (end_node, 2), DASH, True, True, 1.5, 'alternate-return')
-        legend_y, legend_x = lane_top, left
-        if legend and start_x - left < 3.9:
-            raise ValueError('The legend overlaps the alternate path: move the alternate source column right or drop the legend.')
+        bottom -= 1.14 + (.26 if alternate.get('caption') else 0)
+    elif legend:
+        bottom -= .54
+    k.rect(slide, L, top, CW, bottom - top, LIGHT, 'system-container', True, radius=.14, outline=BLUE, width=1.75)
+    if label:
+        k.pill(slide, L + .27, TOP, label.upper(), BLUE, WHITE, PILL_H, name='system-label')
+    placed = system_columns(slide, columns, top, bottom - top)
+    system_links(slide, columns, placed)
+    if alternate:
+        alternate_lane(slide, alternate, placed, bottom + .15, bool(legend))
     if legend:
-        horizontal = not alternate
-        row_h = .32
-        box_w = 3.5 if not horizontal else right - left
-        box_h = .24 + row_h * len(legend) if not horizontal else .42
-        legend_y = lane_top if alternate else top + height + .12
-        box = rectangle(slide, left, legend_y, box_w, box_h, WHITE, True, 'legend-background')
-        box.adjustments[0] = .08
-        box.line.color.rgb = RGBColor.from_string(PANEL_EDGE)
-        box.line.width = Pt(1)
-        parts, step_x = [box], (box_w - .3) / len(legend)
-        for i, entry in enumerate(legend):
-            if entry['role'] not in ROLE_STYLE:
-                raise ValueError(f"Unknown legend role: {entry['role']}")
-            ex = left + .24 + (i * step_x if horizontal else 0)
-            ey = legend_y + (.12 if not horizontal else .1) + (0 if horizontal else i * row_h)
-            fill, outline, dashed, _, _ = ROLE_STYLE[entry['role']]
-            swatch = rectangle(slide, ex, ey + .03, .46, .17, fill, True, 'legend-swatch')
-            swatch.adjustments[0] = .3
-            if outline:
-                swatch.line.color.rgb = RGBColor.from_string(outline)
-                swatch.line.width = Pt(1.25)
-                if dashed:
-                    swatch.line.dash_style = MSO_LINE.DASH
-            parts += [swatch, text(slide, ex + .59, ey, (step_x if horizontal else box_w) - .9, .24,
-                                   entry['text'], 12, GRAY, name='legend-label')]
-        slide.shapes.add_group_shape(parts).name = 'legend'
+        draw_legend(slide, legend, bottom + (.15 if alternate else .12), bool(alternate))
+
+
+LAYOUTS = {
+    'cards': cards_layout, 'flow': flow_layout, 'hub': hub_layout, 'before-after': before_after_layout,
+    'roadmap': roadmap_layout, 'table': table_layout, 'system': system_layout,
+}
 
 
 def build(spec, output, overwrite=False):
@@ -437,40 +346,29 @@ def build(spec, output, overwrite=False):
         raise ValueError('Output must have a .pptx extension.')
     if output.exists() and not overwrite:
         raise FileExistsError(f'{output} exists; use --overwrite only when authorized.')
-    prs = Presentation()
-    prs.slide_width, prs.slide_height = Inches(WIDTH), Inches(HEIGHT)
-    prs.core_properties.title = spec.get('title', 'Management summary')
-    prs.core_properties.author = spec.get('author', '')
     slides = spec.get('slides', [])
     if not slides:
         raise ValueError('Spec needs at least one slide.')
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(k.W), Inches(k.H)
+    prs.core_properties.title = spec.get('title', 'Management summary')
+    prs.core_properties.author = spec.get('author', '')
+    k.FIT.clear()           # drop anything left over from an earlier build that failed part-way
     for number, item in enumerate(slides, 1):
-        slide = base(prs, item, number, spec.get('footer', ''))
         layout = item.get('layout', 'cards')
-        if layout in ('cards', 'flow'):
-            row_layout(slide, item['cards' if layout == 'cards' else 'nodes'], layout == 'flow')
-        elif layout == 'hub':
-            hub_layout(slide, item)
-        elif layout == 'before-after':
-            before_after(slide, item)
-        elif layout == 'roadmap':
-            roadmap(slide, item)
-        elif layout == 'system':
-            system_layout(slide, item)
-        else:
-            raise ValueError(f'Unknown layout: {layout}')
-        for shape in slide.shapes:
-            if min(shape.left, shape.top) < 0 or shape.left+shape.width > prs.slide_width+100 or shape.top+shape.height > prs.slide_height+100:
-                raise ValueError(f'Slide {number}: {shape.name} is off canvas.')
+        if layout not in LAYOUTS:
+            raise ValueError(f"Slide {number}: unknown layout '{layout}'. Use one of: {', '.join(LAYOUTS)}.")
+        LAYOUTS[layout](k.base(prs, item, number, spec.get('footer', '')), item)
+    k.finish()              # raises one error listing every overflow, before anything is saved
     output.parent.mkdir(parents=True, exist_ok=True)
     prs.save(output)
     print(f'Saved {len(slides)} editable slides: {output}')
-    print('Bounds checked. Render and inspect every slide: text fit has not been validated.')
+    print('Text fit was measured. Now run lint_deck.py, then render and inspect every slide.')
     return prs
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument('--spec', required=True, type=Path, help='Vetted content JSON; see references/example-deck.json')
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--overwrite', action='store_true', help='Only use for an authorized replacement')

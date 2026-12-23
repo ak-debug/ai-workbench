@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -9,11 +10,17 @@ from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.oxml.ns import qn
 
-MODULE = Path(__file__).with_name('build_deck.py')
+HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE))
+import deck_kit as k  # noqa: E402
+import lint_deck  # noqa: E402
+
+MODULE = HERE / 'build_deck.py'
 loader = importlib.util.spec_from_file_location('deck_builder', MODULE)
 builder = importlib.util.module_from_spec(loader)
 loader.loader.exec_module(builder)
-EXAMPLE = MODULE.parents[1] / 'references' / 'example-deck.json'
+EXAMPLE = HERE.parent / 'references' / 'example-deck.json'
+SAMPLE = HERE.parent / 'references' / 'sample-deck.json'
 
 
 def descendants(shapes):
@@ -39,7 +46,7 @@ class LayoutTests(unittest.TestCase):
             builder.build(spec, output)
             prs = Presentation(output)
             self.assertEqual(len(prs.slides), 7)
-            self.assertEqual(prs.slide_width, builder.Inches(builder.WIDTH))
+            self.assertEqual(prs.slide_width, builder.Inches(k.W))
             for slide in prs.slides:
                 self.assertTrue(slide.has_notes_slide)
                 for shape in descendants(slide.shapes):
@@ -56,9 +63,9 @@ class LayoutTests(unittest.TestCase):
             self.assertTrue(all(a.get('type') == 'triangle' for a in arrows))
             cards = [s for s in prs.slides[0].shapes if s.shape_type == MSO_SHAPE_TYPE.GROUP]
             self.assertEqual(len(cards), 3)
-            self.assertTrue(all(len(s.shapes) == 4 for s in cards))
-            self.assertTrue(all(any(p.name == 'card-heading' and p.has_text_frame
-                                    for p in s.shapes) for s in cards))
+            # Heading and body are live text inside the card shape, so they move with it.
+            texts = [next(p.text_frame.text for p in s.shapes if p.has_text_frame and p.text_frame.text) for s in cards]
+            self.assertEqual([t.split('\n')[0] for t in texts], ['INPUT', 'PROCESS', 'OUTCOME'])
             before = output.read_bytes()
             with self.assertRaises(FileExistsError):
                 builder.build(spec, output)
@@ -103,6 +110,44 @@ class LayoutTests(unittest.TestCase):
             with TemporaryDirectory(prefix='management-slides-test-') as tmp:
                 with self.assertRaises(ValueError):
                     builder.build({'slides': [item]}, Path(tmp) / 'bad.pptx')
+
+    def test_shipped_decks_follow_the_design_guide(self):
+        """The examples must pass our own lint, warnings included, or the guide and the output have drifted."""
+        covered = set()
+        for path in (EXAMPLE, SAMPLE):
+            deck_spec = json.loads(path.read_text())
+            covered |= {s['layout'] for s in deck_spec['slides']}
+            with self.subTest(deck=path.name), TemporaryDirectory(prefix='management-slides-test-') as tmp:
+                output = Path(tmp) / 'deck.pptx'
+                builder.build(deck_spec, output)
+                errors, warnings, _ = lint_deck.lint(output, 110, k.LABEL)
+                self.assertEqual(errors + warnings, [])
+        self.assertEqual(covered | {'cards'}, set(builder.LAYOUTS))
+
+    def test_overflow_names_the_slide_and_saves_nothing(self):
+        cards = [{'label': 'Fits', 'lines': ['Short text']}, {'label': 'Too long', 'lines': ['far too many words ' * 60]}]
+        with TemporaryDirectory(prefix='management-slides-test-') as tmp:
+            output = Path(tmp) / 'overflow.pptx'
+            with self.assertRaisesRegex(ValueError, "slide 1: 'card-Too long' needs"):
+                builder.build({'slides': [{'title': 'T', 'layout': 'cards', 'cards': cards}]}, output)
+            self.assertFalse(output.exists())
+            # A failed build must not leave errors behind for the next one.
+            builder.build({'slides': [{'title': 'T', 'layout': 'cards', 'cards': [cards[0], cards[0]]}]}, output)
+
+    def test_neutral_before_after_can_use_equal_styling(self):
+        side = {'label': 'OPTION', 'caption': 'What it does'}
+        item = {'title': 'T', 'layout': 'before-after', 'before': side, 'after': dict(side, dark=False)}
+        with TemporaryDirectory(prefix='management-slides-test-') as tmp:
+            prs = builder.build({'slides': [item]}, Path(tmp) / 'neutral.pptx')
+            fills = [str(s.fill.fore_color.rgb) for s in descendants(prs.slides[0].shapes) if s.name == 'comparison-panel']
+        self.assertEqual(fills, [k.LIGHT, k.LIGHT])
+
+    def test_short_hub_has_room_for_the_graph_motif(self):
+        item = {'title': 'T', 'layout': 'hub', 'agents': ['A', 'B'], 'graph_motif': True,
+                'hub': {'label': 'Hub', 'lines': ['Short']}, 'result': {'label': 'Result', 'lines': ['Short']}}
+        with TemporaryDirectory(prefix='management-slides-test-') as tmp:
+            prs = builder.build({'slides': [item]}, Path(tmp) / 'hub.pptx')
+            self.assertIn('graph-motif', [s.name for s in prs.slides[0].shapes])
 
     def test_unknown_layout_rejected(self):
         with TemporaryDirectory(prefix='management-slides-test-') as tmp:

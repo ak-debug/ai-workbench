@@ -2,7 +2,7 @@
 name: management-slides
 description: Create or refine concise executive PowerPoint presentations with Arial typography, a white/navy/blue/cyan palette and editable flows, shared hubs, before/after comparisons and roadmaps. Use for management summaries, slide decks, presentations and pitch decks.
 license: MIT
-compatibility: Instructions work across Agent Skills hosts. Optional generator requires Python 3.10+ and python-pptx. PDF conversion and visual checks require an available presentation renderer. Preview regeneration optionally uses Pillow and locally installed fonts.
+compatibility: Instructions work across Agent Skills hosts. Optional generator and lint require Python 3.10+, python-pptx, Pillow and Arial or Liberation Sans. PDF conversion and visual checks require LibreOffice and poppler, or another presentation renderer.
 ---
 
 # Management Slides
@@ -14,7 +14,7 @@ compatibility: Instructions work across Agent Skills hosts. Optional generator r
 - Use formal, straightforward language understandable to non-technical managers. Explain unfamiliar acronyms once.
 - Use **Arial throughout**, including headings, diagrams and footers. Do not inherit a decorative or incompatible template font silently.
 - **One type scale, one grid, nothing below 12 pt.** Use only the sizes in the design guide's type table (title 28, heading 18, body 16, dense 14, label 12, footer 10; cover 44/24). Every slide's content starts at y=2.3 and ends at y=5.95. A deck with a dozen near-identical font sizes and panels that start at different heights looks unprofessional even when each slide is fine. If text does not fit, cut words or enlarge the panel: never shrink type.
-- **Text fit is measured, not guessed.** Build with `scripts/deck_kit.py`, which measures text with real Arial metrics and refuses to build when anything overflows. Then run `scripts/lint_deck.py` on the finished file. A clean build is not proof the slide looks right: still render and look at it.
+- **Text fit is measured, not guessed.** Build with `scripts/build_deck.py`, or your own builder on `scripts/deck_kit.py`. Both measure text with real Arial metrics and refuse to build when anything overflows. Then run `scripts/lint_deck.py` on the finished file. A clean build is not proof the slide looks right: still render and look at it.
 - Use a white canvas, navy/blue/cyan panels, consistent margins, bold hierarchy and a short takeaway strip at the bottom.
 - Give neutral alternatives equal visual weight. Reserve asymmetric dark emphasis for an intentional recommendation.
 - Introduce compared products with matching **Core capabilities / Value for teams** slides before comparing them.
@@ -27,22 +27,22 @@ compatibility: Instructions work across Agent Skills hosts. Optional generator r
 ## Workflow
 
 1. Establish audience, decision/message, source material and output directory. Ask only for missing essentials. The latest approved deck outranks an older design reference.
-2. Read `references/design-guide.md`, including its diagram patterns. Inspect supplied decks visually as well as extracting text when available. `assets/style-preview.png` is a generic skeleton reference, not real product content.
+2. Read `references/design-guide.md`, including its diagram patterns. Inspect supplied decks visually as well as extracting text when available. `assets/style-preview.png` shows the intended look: it is rendered from the fictional `references/sample-deck.json`.
 3. Write a short story before designing. A four-slide comparison can introduce each product's role and value, show collaboration as a flow, then explain evidence and the decision implication. Use five slides when the user explicitly requests two product overviews plus mapping, collaboration and evidence; do not force distinct messages into one slide. Do not reuse facts from an example deck.
 4. Choose the simplest layout for each message. Process explanations should normally be short native-shape flows rather than paragraphs.
 5. Build the deck as editable `.pptx`.
-   - **Default: write a small builder on `scripts/deck_kit.py`** (type scale, grid, `card`, `table`, `node`, `badge`, `link`, `base`, `row_x`, `finish`). One function per layout, content from a JSON spec. Call `deck_kit.finish()` after the last slide: it raises one error listing every overflow, so fix them all in one pass. A worked example is `references/example-builder.py`.
-   - `scripts/build_deck.py` is the original generator with six simple layouts (`cards`, `flow`, `hub`, `before-after`, `roadmap`, `system`). Keep using it only for a quick 3–4 slide summary whose text is short; its fixed card heights do not check fit. Read its help and `references/example-deck.json` before use.
+   - **Default: write a JSON spec and run `scripts/build_deck.py`.** It has seven layouts: `cards`, `flow`, `hub`, `before-after`, `roadmap`, `table` and `system`. `references/sample-deck.json` is a complete fictional deck and `references/example-deck.json` holds bare skeletons. If text does not fit, the build stops with one error listing every overflow, so fix them all in one pass.
+   - **When no layout fits the message, write a small builder on `scripts/deck_kit.py`** (type scale, grid, `card`, `table`, `node`, `badge`, `link`, `base`, `row_x`, `finish`). One function per layout, content from a spec, and `deck_kit.finish()` after the last slide. A worked example is `references/example-builder.py`.
 6. Add full sources and supporting explanations to speaker notes. Recheck current technical documentation for claims about APIs, caching, clients or platforms. Detail you cut from a slide for fit belongs here, not nowhere.
 7. Check that labels are live text and diagram components are individually selectable/movable, with no flattened replacement for editable content. Then **verify in this order**:
-   1. `python scripts/lint_deck.py deck.pptx`: must report 0 errors (type below 12 pt, text overflowing its shape, non-Arial runs, off-canvas shapes). Read the warnings: overlaps and very heavy slides usually need a layout fix.
+   1. `python scripts/lint_deck.py deck.pptx`: must report 0 errors (type below 12 pt or outside the type scale, text overflowing its shape, non-Arial runs, shadows, off-canvas shapes). Read the warnings: overlaps, content off the grid, large pictures and very heavy slides usually need a layout fix.
    2. `python scripts/render_preview.py deck.pptx OUTDIR`: render every slide and look at the contact sheets, then zoom on anything doubtful. Programmatic checks, including measured fit, **do not prove** a slide looks right.
 8. Shorten content or enlarge a panel before reducing fonts. Never solve overflow with unreadable text or content growing beyond a card.
 9. Deliver `.pptx` plus a matching PDF preview to the requested directory. If rendering is unavailable, disclose that the deck has not been visually validated.
 
 ## Diagrams
 
-- Use `flow`, `hub`, `before-after`, `roadmap`, `cards` and `system` patterns from the design guide. Use `system` when one slide must show inputs, an engine, a hand-off, stages and an optional alternative path (an architecture-style diagram with a container, role-coded nodes, dashed optional paths and a legend).
+- Use `flow`, `hub`, `before-after`, `roadmap`, `cards`, `table` and `system` patterns from the design guide. Use `system` when one slide must show inputs, an engine, a hand-off, stages and an optional alternative path (an architecture-style diagram with a container, role-coded nodes, dashed optional paths and a legend).
 - Build diagrams from **native PowerPoint shapes and glued connectors**, never as a placed picture. Sketching in draw.io/Visio with the user is fine, but rebuild the result natively rather than inserting an export. See "How to build a good diagram" in the design guide.
 - Labels identify who does what, not just component names. Use 2–4 nodes for management flows; the `system` pattern may use up to 7 columns with a label plus one short sub-label each.
 - Show the main action or information flow left to right. Several role cards can converge on a shared capability, then a result card.

@@ -49,7 +49,7 @@ class RepositoryTests(unittest.TestCase):
     def test_preview_has_only_pixel_chunks(self):
         data = (ROOT / 'skills/management-slides/assets/style-preview.png').read_bytes()
         self.assertEqual(set(validator.png_chunks(data)), {b'IHDR', b'IDAT', b'IEND'})
-        self.assertEqual(struct.unpack('>II', data[16:24]), (1800, 1100))
+        self.assertEqual(struct.unpack('>II', data[16:24]), (1932, 1650))
 
     def test_truncated_png_is_rejected(self):
         with self.assertRaises(ValueError):

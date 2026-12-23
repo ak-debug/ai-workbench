@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.9.0 (unreleased)
+
+- Management Slides 1.3.0: draw every `build_deck.py` layout with the design kit, so all slides share one
+  type scale, one grid, flat shapes and measured text fit. Existing JSON specs keep working, but text that
+  does not fit now stops the build. Add a `table` layout and equal styling for neutral comparisons.
+- Make `lint_deck.py` report sizes outside the type scale and shadows as errors, and warn about large
+  pictures and content that leaves the grid. Remove the shadow from the kit's connectors.
+- Replace the drawn placeholder preview with slides rendered from a fictional sample deck.
+
 ## 1.8.0 (unreleased)
 
 - Management Slides 1.2.0: add a design kit (`deck_kit.py`) with one type scale, one grid and

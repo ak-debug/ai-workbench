@@ -7,7 +7,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from PIL import Image
 from pptx import Presentation
+from pptx.enum.shapes import MSO_SHAPE
 from pptx.util import Inches
 
 HERE = Path(__file__).parent
@@ -55,7 +57,7 @@ class KitTests(unittest.TestCase):
         k.card(slide, k.L, k.TOP, 2.0, .8, 'Heading', ['A body that is far too long for this small card. ' * 4])
         with self.assertRaises(ValueError) as caught:
             k.finish()
-        self.assertIn('does not fit', str(caught.exception).lower() + 'does not fit')
+        self.assertIn('Text does not fit', str(caught.exception))
         self.assertIn('slide 2', str(caught.exception))
         self.assertFalse(k.FIT)
 
@@ -90,7 +92,9 @@ class KitTests(unittest.TestCase):
         prs = deck()
         slide = clean_slide(prs)
         shape = k.rect(slide, 1, 1, 2, 1, k.LIGHT, 'flat', True)
-        self.assertIsNone(shape._element.find('{http://schemas.openxmlformats.org/presentationml/2006/main}style'))
+        line = k.link(slide, (1, 3), (4, 3))
+        for item in (shape, line):
+            self.assertIsNone(item._element.find('{http://schemas.openxmlformats.org/presentationml/2006/main}style'))
 
     def test_dark_badge_uses_a_visible_fill(self):
         prs = deck()
@@ -139,6 +143,43 @@ class LintTests(unittest.TestCase):
             k.tb(slide, 2.5, 3.1, 3, .4, 'Second block', 16, k.GRAY, name='b')
         _, warns, _ = lint_deck.lint(self.build(add), 110, 12)
         self.assertTrue(any('[a] overlaps [b]' in w for w in warns))
+
+    def test_size_outside_the_type_scale_is_an_error(self):
+        def add(slide):
+            k.tb(slide, k.L, k.TOP, 4, 3.65, 'Readable, but not one of the sizes', 17, k.GRAY, name='odd')
+        errors, _, _ = lint_deck.lint(self.build(add), 110, 12)
+        self.assertEqual(errors, ['slide 1 [odd]: 17 pt is not in the type scale'])
+
+    def test_shadow_is_an_error_until_flattened(self):
+        def add(slide, flat=False):
+            shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(k.L), Inches(k.TOP), Inches(3), Inches(3.65))
+            if flat:
+                k.flatten(shape)
+        errors, _, _ = lint_deck.lint(self.build(add), 110, 12)
+        self.assertTrue(any('with a shadow' in e for e in errors))
+        errors, _, _ = lint_deck.lint(self.build(lambda slide: add(slide, flat=True)), 110, 12)
+        self.assertEqual(errors, [])
+
+    def test_large_picture_is_a_warning_and_a_logo_is_not(self):
+        def add(slide, width, height):
+            with TemporaryDirectory(prefix='management-slides-test-') as tmp:
+                path = Path(tmp) / 'picture.png'
+                Image.new('RGB', (40, 20), 'white').save(path)
+                slide.shapes.add_picture(str(path), Inches(k.L), Inches(k.TOP), Inches(width), Inches(height))
+        _, warns, _ = lint_deck.lint(self.build(lambda slide: add(slide, 7, 3.65)), 110, 12)
+        self.assertTrue(any('large picture' in w for w in warns))
+        _, warns, _ = lint_deck.lint(self.build(lambda slide: add(slide, 1, .5)), 110, 12)
+        self.assertFalse(any('large picture' in w for w in warns))
+
+    def test_content_that_leaves_the_grid_is_a_warning(self):
+        def panel(top, bottom):
+            path = self.build(lambda slide: k.rect(slide, k.L, top, 4, bottom - top, k.LIGHT))
+            return lint_deck.lint(path, 110, 12)[1]
+        self.assertEqual(panel(k.TOP, k.BOTTOM), [])
+        self.assertEqual(panel(k.TOP + .6, k.BOTTOM - .6), [])         # a small block centred in the band is fine
+        self.assertIn('content starts at', panel(k.TOP + .3, k.BOTTOM)[0])
+        self.assertIn('below the grid', panel(k.TOP, k.BOTTOM + .2)[0])
+        self.assertIn('dead space', panel(k.TOP, k.BOTTOM - 1)[0])
 
 
 if __name__ == '__main__':

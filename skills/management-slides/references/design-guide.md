@@ -22,8 +22,7 @@ Rules that follow from the scale:
 - **Nothing on a slide is below 12 pt, except the 10 pt footer.** If text does not fit at its size, cut words or
   enlarge the panel; moving detail to the speaker notes is the normal fix. Never shrink type to make it fit.
 - Arial, set explicitly on every run, in notes too. Medium-weight-looking bold, no decorative display faces.
-- Use at most the seven sizes above in one deck. `lint_deck.py` prints the sizes found; more than about eight
-  means the deck has drifted.
+- `lint_deck.py` prints the sizes found and reports any size outside this table as an error.
 - Native editable text, never rasterised labels.
 
 ## Colors
@@ -112,7 +111,7 @@ CURRENT APPROACH                    PROPOSED APPROACH
 Current workflow                    Proposed workflow
 ```
 
-Use a light panel for “current” and a navy panel with cyan accent for an intentionally emphasized “proposed” change. For neutral alternatives, use equal styling instead. Native arrows and role cards explain the workflow without paragraphs. Do not assert improvements, cost reductions or actual deployment from an illustrative comparison.
+Use a light panel for “current” and a navy panel with cyan accent for an intentionally emphasized “proposed” change. For neutral alternatives, set `"dark": false` on `after` so both panels are styled equally. Native arrows and role cards explain the workflow without paragraphs. Do not assert improvements, cost reductions or actual deployment from an illustrative comparison.
 
 ### 4. Numbered rollout or roadmap (`roadmap`)
 
@@ -127,7 +126,11 @@ Use 3–4 numbered circles on a thin horizontal line with aligned cards below. S
 
 Two or three cards. Highlight one in navy only when intentional emphasis or recommendation warrants it; otherwise use equal light cards. A product overview uses “Core capabilities” and “Value for teams,” not “Pros” and “Cons.” Give each compared product the same overview layout. Later question-mapping cards should contain recognizable user questions, each clearly associated with its solution, rather than a second abstract capabilities comparison.
 
-### 6. System / pipeline diagram (`system`)
+### 6. Reference table (`table`)
+
+A native PowerPoint table for reference data with 2–4 short columns: what to check, who owns it, when to stop. `widths` sets relative column weights. Rows share the spare height, so the table fills the content band. Do not default to a table when a flow or cards would carry the message.
+
+### 7. System / pipeline diagram (`system`)
 
 Use when one slide must show how several parts fit together: what goes in, the core engine, the hand-off, the stages and any optional alternative path. It is the denser, architecture-style diagram, so give it the whole slide and keep the subtitle to one line.
 
@@ -162,8 +165,8 @@ Rules:
 - Use blue (`handoff`) sparingly, for 1–3 nodes. It is the visual anchor.
 - The alternate lane sits **below** the container and leaves from the hand-off node, then rejoins at the result node. It must not cross any text.
 - Do not show arrows between nodes that have no real dependency. Use `no_in` / `no_out` on a node when a fan-out or fan-in would imply one.
-- Type: node labels 14 pt bold (`dense`), sub-labels 12 pt (`label`), legend and captions 12 pt, pill and header 12 pt bold. These are the same minimums as everywhere else. The old 9.5–11 pt sizes are retired because they were unreadable when projected. Shorten text first; enlarge the container if a column needs height.
-- Keep the takeaway strip, or if the diagram needs the height, a one-line light strip like `#E8F0FF` with blue bold text.
+- Type: node labels 14 pt bold (`dense`), sub-labels 12 pt (`label`), legend and captions 12 pt, pill and header 12 pt bold. These are the same minimums as everywhere else. Shorten text first; enlarge the container if a column needs height.
+- Keep the takeaway strip; the container is sized to leave room for it.
 
 ## How to build a good diagram
 
@@ -197,7 +200,7 @@ Keep source dates and full URLs in notes. Attribution is not independent validat
 
 1. Slide count meets the ask; no hidden appendix added.
 2. Arial is explicit on all visible text and notes where controllable.
-3. **`lint_deck.py` reports 0 errors**: nothing under 12 pt (footer 10), no text overflowing its shape, every run Arial, nothing off-canvas. Read every warning; overlaps and heavy slides usually mean a layout fix.
+3. **`lint_deck.py` reports 0 errors**: nothing under 12 pt (footer 10) or outside the type scale, no text overflowing its shape, every run Arial, no shadows, nothing off-canvas. Read every warning; overlaps, content off the grid, large pictures and heavy slides usually mean a layout fix.
 4. **Rendered and inspected**: `render_preview.py` at presentation size, every slide. Measured fit is a strong guard, not proof.
 5. No clipping, overlap, overflowing body, orphaned one-word wrap or duplicate footer. Content starts at `TOP` and ends at `BOTTOM` on every slide; no dead space above the takeaway strip.
 6. Connectors have direction, correct endpoints and valid semantics.

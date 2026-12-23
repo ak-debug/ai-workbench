@@ -2,38 +2,26 @@
 
 A portable Agent Skill for clear executive presentations: **3–4 slides**, one message per slide, Arial, white/navy/blue/cyan panels and editable diagrams.
 
-![Generic flow, shared hub, comparison and roadmap skeletons](assets/style-preview.png)
+![Six rendered slides from a fictional deck: before and after, process flow, shared hub, system diagram, table and roadmap](assets/style-preview.png)
+
+These slides are real output, built from the fictional [sample deck spec](references/sample-deck.json). It is longer than the 3–4 slide default so that it can show six of the seven layouts; `cards` looks like `flow` without the arrows. Every box, label and arrow is editable in PowerPoint.
 
 ## What's included
 
-| Resource | Purpose |
+| File | Purpose |
 | --- | --- |
 | `SKILL.md` | Agent instructions, visual defaults, evidence rules and revision workflow |
-| `references/design-guide.md` | Fonts, colors, geometry, diagram patterns (incl. `system`), diagram build workflow and quality checklist |
-| `references/example-deck.json` | Six generic layout skeletons; replace placeholders with vetted content |
-| `assets/style-preview.png` | Newly drawn visual reference with no source screenshots or real product data |
-| `scripts/build_deck.py` | Optional editable PowerPoint generator; cards move as ungroupable native groups |
-| `scripts/build_preview.py` | Recreates the generic skeleton PNG from code |
-| `scripts/test_layouts.py` | Structural checks for layouts, live text, fonts, notes, arrowheads and overwrite refusal |
-| `requirements.txt` | Optional deck-generation dependency |
-| `requirements-preview.txt` | Optional PNG-generation dependency |
-
-## Scripts
-
-| Script | Purpose |
-|---|---|
-| `scripts/deck_kit.py` | **Design kit.** Type scale, grid, real Arial text measurement, and fit-checked primitives (`card`, `table`, `node`, `badge`, `pill`, `link`, `base`, `row_x`, `center_y`, `card_height`). Raises one error listing every overflow via `finish()`. Build new decks on this. |
-| `scripts/lint_deck.py` | Lints any finished `.pptx`: text below 12 pt, text overflowing its shape, non-Arial runs, off-canvas shapes, overlapping text, heavy slides. Exit code 1 on errors. |
-| `scripts/render_preview.py` | `.pptx` to PDF, per-slide PNGs and contact sheets, for visual inspection. |
-| `scripts/build_deck.py` | Original generator: six simple layouts from a JSON spec. Fixed card heights, no fit check: use only for a short 3–4 slide summary. |
-| `references/example-builder.py` | Minimal worked builder on `deck_kit` (cards + table). Copy it. |
-
-Typical flow for a new deck:
-
-```sh
-python scripts/lint_deck.py deck.pptx                   # must report 0 errors
-python scripts/render_preview.py deck.pptx /tmp/preview  # then look at every slide
-```
+| `references/design-guide.md` | Type scale, colors, grid, diagram patterns and quality checklist |
+| `references/sample-deck.json` | Complete fictional deck; the source of the image above |
+| `references/example-deck.json` | Bare layout skeletons; replace the placeholders with vetted content |
+| `references/example-builder.py` | Worked example of a custom builder, for slides the seven layouts do not cover |
+| `scripts/build_deck.py` | JSON spec to editable `.pptx`. Layouts: `cards`, `flow`, `hub`, `before-after`, `roadmap`, `table`, `system` |
+| `scripts/deck_kit.py` | Design kit used by every layout: type scale, grid, text measurement and shapes. `finish()` raises one error listing every overflow |
+| `scripts/lint_deck.py` | Checks any finished `.pptx` against the design guide. Exit code 1 on errors |
+| `scripts/render_preview.py` | `.pptx` to PDF, one PNG per slide and contact sheets, for visual inspection |
+| `scripts/build_preview.py` | Rebuilds the image above from the sample deck |
+| `scripts/test_layouts.py`, `scripts/test_kit.py` | Tests for the layouts, the kit and the lint |
+| `requirements.txt` | python-pptx and Pillow, needed only for the scripts |
 
 ## Install and use
 
@@ -49,39 +37,33 @@ Use Python 3.10 or later in a virtual environment at a suitable scratch location
 
 ```sh
 python -m pip install -r requirements.txt
-python scripts/build_deck.py --help
-python scripts/build_deck.py --spec references/example-deck.json --output /path/to/output/Skeleton.pptx
-python scripts/test_layouts.py   # legacy generator
-python scripts/test_kit.py       # design kit and lint
+python scripts/build_deck.py --spec references/sample-deck.json --output /path/to/output/deck.pptx
+python scripts/lint_deck.py /path/to/output/deck.pptx                      # must report 0 errors
+python scripts/render_preview.py /path/to/output/deck.pptx /path/to/preview  # then look at every slide
 ```
 
-Replace the skeleton's labels with researched, concise content before producing a real presentation. Layouts: `cards`, `flow`, `hub`, `before-after`, `roadmap`, `system`. The generator refuses to overwrite by default. Use `--overwrite` only for an authorized file update; it is not a safe replacement for patching an edited deck.
+Copy a spec from `references/` and replace its content with researched, concise text. The generator refuses to overwrite by default. Use `--overwrite` only for an authorized file update; it is not a safe replacement for patching an edited deck.
 
-**Boundaries:** the generator does not research facts, export PDF or prove visual quality. It uses native shape groups for cards and live text. In the `system` layout, connectors are glued to the shapes' connection points so they follow a moved node; in the other layouts connectors are separately editable and may need endpoint adjustment. A rough text-fit guard rejects clearly overlong `system` labels, but rendered review is still required. Individual group components can be selected or ungrouped in PowerPoint.
+**What the lint checks**
 
-With a locally installed LibreOffice renderer, export a PDF using:
+| Result | Checks |
+| --- | --- |
+| Error | Wrong font, text below 12 pt (footer 10), sizes outside the type scale, text overflowing its shape, shadows, shapes off the canvas |
+| Warning | Overlapping text, large pictures, content that leaves the grid, too many words |
+
+**Boundaries:** the generator does not research facts, export PDF or prove visual quality. Text fit is measured with Arial or Liberation Sans, so one of them must be installed. Connectors are glued to shapes so they follow a moved node, except the roadmap line, the arrows into a shared before-after box and parts of the dashed optional path. A clean lint is not proof that a slide looks right.
+
+Rendering needs LibreOffice (`soffice`) and poppler (`pdftoppm`). Do not upload private decks to an external converter without authorization. Font substitution can change wrapping when Arial is unavailable.
+
+## Run the tests and rebuild the preview
 
 ```sh
-soffice --headless --convert-to pdf --outdir /path/to/output /path/to/output/Skeleton.pptx
+python scripts/test_layouts.py
+python scripts/test_kit.py
+python scripts/build_preview.py --output assets/style-preview.png --overwrite
 ```
 
-Do not upload private decks to an external converter without authorization. Inspect every rendered slide. An existing LibreOffice process may require a separate temporary profile. Font substitution can change wrapping when Arial is unavailable.
-
-## Recreate the generic PNG
-
-The PNG is drawn from scratch; it is **not** a redacted, blurred or cropped private screenshot. It uses only Input / Process / Outcome, Team A–C / Shared capability / Result, Current / Proposed and Discover / Pilot / Measure / Scale.
-
-```sh
-python -m pip install -r requirements-preview.txt
-python scripts/build_preview.py --output assets/style-preview.png --font /path/to/Arial.ttf --bold-font /path/to/Arial-Bold.ttf
-```
-
-Font files are not bundled. Supply locally licensed font files. The preview script is separate from the PowerPoint renderer: its PNG demonstrates the visual language, not a pixel-exact render of a generated deck. It refuses to overwrite unless `--overwrite` is supplied.
-
-## Changelog
-
-- **Design kit, lint and preview** (added after a long deck was judged visually poor): one type scale and grid, measured text fit, flat shapes, visible tags on dark panels, measured table headers, lint and render tooling.
-- **Bug fix in `build_deck.py`**: `text()` set font, size, bold and colour on the paragraph (`a:defRPr`), which PowerPoint ignores, so headlines, subtitles, takeaways and footers rendered in the theme font and size in PowerPoint while previews rendered in LibreOffice looked correct. It now sets them on the run. Positions and sizes are unchanged. Decks built before this fix should be rebuilt. The legacy generator otherwise still produces the older look (system diagrams at 12–13 pt); migrate a deck by rebuilding its builder on `deck_kit`.
+Rebuild the preview when a layout or the sample deck changes, then look at it before committing.
 
 ## Share
 

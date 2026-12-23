@@ -42,3 +42,14 @@ These are structural and documentation checks. They do not prove writing quality
 automatic skill selection, global-instruction loading, delegated-agent inheritance
 or live marketplace installation. Confirm those in each target host. No private
 correspondence or source project document is included; the examples are fictional.
+
+## Management Slides 1.3.0
+
+- The layout, kit, lint, repository and writing-package tests passed locally with Python 3.14. CI covers 3.10 and 3.13.
+- Both shipped specs build and pass `lint_deck.py` with no errors or warnings. A test keeps this true.
+- The previous generator's output was kept as a negative case during development: the new lint rejects it for
+  shadows and sizes outside the type scale.
+- All six sample slides were rendered with LibreOffice and inspected. They have not been opened in PowerPoint
+  or Keynote for this version.
+- `claude plugin validate` accepts the marketplace manifest. Installing the package in a live session has not
+  been tested.

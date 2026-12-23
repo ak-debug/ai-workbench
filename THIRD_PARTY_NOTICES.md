@@ -16,4 +16,4 @@ Optional dependencies are installed separately and retain their upstream license
 - [Pillow](https://github.com/python-pillow/Pillow), HPND.
 - Presentation renderers such as LibreOffice are external applications, not bundled.
 
-Arial is a separately licensed font and is not distributed here. The public preview was drawn using an installed font; regenerating it requires your own suitable font installation. The PowerPoint generator specifies Arial by name. Renderers may substitute a different font if Arial is unavailable.
+Arial is a separately licensed font and is not distributed here. The public preview was rendered using an installed font; rebuilding it requires your own suitable font installation. The PowerPoint generator specifies Arial by name. Renderers may substitute a different font if Arial is unavailable.
